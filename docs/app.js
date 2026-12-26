@@ -220,7 +220,45 @@ async function reportsView() {
     } }, "Export CSV"))), body];
 }
 
-function settingsView() {
+const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+async function pushManager() {
+  await navigator.serviceWorker.register("sw.js");
+  return (await navigator.serviceWorker.ready).pushManager;
+}
+async function saveSubscription(subscription) {
+  const { endpoint, keys } = subscription.toJSON();
+  await ok(db.from("push_subscriptions").upsert({ endpoint, p256dh: keys.p256dh, auth: keys.auth }, { onConflict: "endpoint" }));
+}
+async function turnOnPush() {
+  // Ask first: iPhone only allows this directly after a tap.
+  if (await Notification.requestPermission() !== "granted") throw new Error("notifications are blocked. Allow them for Day by Day in your phone's settings");
+  const manager = await pushManager();
+  const raw = atob(config.vapidPublicKey.replaceAll("-", "+").replaceAll("_", "/"));
+  const subscription = await manager.getSubscription() || await manager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) });
+  await saveSubscription(subscription);
+}
+async function turnOffPush() {
+  const subscription = canPush && await (await pushManager()).getSubscription();
+  if (!subscription) return;
+  await ok(db.from("push_subscriptions").delete().eq("endpoint", subscription.endpoint));
+  await subscription.unsubscribe();
+}
+async function pushPanel() {
+  const panel = (...content) => h("section", { className: "panel stack" }, h("h2", {}, "Notifications"), ...content);
+  if (!canPush) return panel(h("p", { className: "muted" }, "On iPhone, add this app to your home screen and open it from that icon to turn on notifications (iOS 16.4 or newer)."));
+  let on = false;
+  try {
+    const subscription = Notification.permission === "granted" && await (await pushManager()).getSubscription();
+    if (subscription) { await saveSubscription(subscription); on = true; }
+  } catch (error) { return panel(h("p", { className: "muted" }, `Could not check notifications: ${error.message}`)); }
+  const act = (label, className, work) => h("button", { className, onclick: (e) => busy(e.currentTarget, work) }, label);
+  if (!on) return panel(h("p", { className: "muted" }, "Get your morning and night reminders on this device."), act("Turn on notifications", "primary", async () => { await turnOnPush(); await render(); say("Notifications are on."); }));
+  return panel(h("p", { className: "muted" }, "Reminders are on for this device."),
+    act("Send a test", "primary", async () => { await ok(db.rpc("send_test_push")); say("Test sent. It should appear within a few seconds."); }),
+    act("Turn off", "secondary", async () => { await turnOffPush(); await render(); say("Notifications are off for this device."); }));
+}
+
+async function settingsView() {
   const zone = h("select", {}, Object.entries(ZONES).map(([value, label]) => h("option", { value }, `${label} time`)));
   zone.value = settings.timezone;
   const morning = h("input", { type: "time", required: true, value: settings.morning_time.slice(0, 5) });
@@ -236,9 +274,10 @@ function settingsView() {
         settings = rows[0];
         say("Settings saved.");
       });
-    } }, h("label", {}, "Time zone", zone), h("label", {}, "Morning reminder", morning), h("label", {}, "Night reminder", night), save),
-    h("p", { className: "muted" }, "WhatsApp reminders are not connected yet.")),
+    } }, h("label", {}, "Time zone", zone), h("label", {}, "Morning reminder", morning), h("label", {}, "Night reminder", night), save)),
+    await pushPanel(),
     h("section", { className: "panel" }, h("button", { className: "secondary", onclick: async () => {
+      try { await turnOffPush(); } catch { /* still sign out */ }
       const { error } = await db.auth.signOut({ scope: "local" });
       if (error) say(`Could not sign out: ${error.message}`, true);
     } }, "Sign out on this device"))];
