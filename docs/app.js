@@ -52,18 +52,50 @@ function bar(className, value) {
   return fill;
 }
 
+function icon(...paths) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.append(...paths.map((d) => { const path = document.createElementNS(ns, "path"); path.setAttribute("d", d); return path; }));
+  return svg;
+}
+const EYE = ["M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z", "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"];
+const tick = () => icon("M5 12.5l4.5 4.5L19 7.5");
+
 function loginView() {
-  const email = h("input", { type: "email", autocomplete: "username", required: true });
-  const password = h("input", { type: "password", autocomplete: "current-password", required: true });
-  const button = h("button", { className: "primary" }, "Sign in");
-  view.replaceChildren(h("section", { className: "panel narrow" }, h("h2", {}, "Sign in"),
-    h("form", { className: "stack", onsubmit: async (e) => {
+  const email = h("input", { id: "email", type: "email", autocomplete: "username", placeholder: "you@example.com", required: true });
+  const password = h("input", { id: "password", type: "password", autocomplete: "current-password", required: true });
+  const error = h("p", { className: "flash error", role: "alert", hidden: true });
+  const button = h("button", { className: "primary", type: "submit" }, "Sign in");
+  const eye = h("button", { className: "eye", type: "button", onclick: () => reveal(password.type === "password") });
+  function reveal(shown) {
+    password.type = shown ? "text" : "password";
+    eye.setAttribute("aria-label", shown ? "Hide password" : "Show password");
+    eye.replaceChildren(icon(...EYE, ...(shown ? ["M4 4l16 16"] : [])));
+  }
+  reveal(false);
+  const sample = (title, done) => h("li", { className: done ? "done" : "" }, h("span", {}, done && tick()), title);
+  view.replaceChildren(h("div", { className: "login" },
+    h("section", { className: "login-hero" },
+      h("div", { className: "login-brand" }, h("span", {}, tick()), "Day by Day"),
+      h("h1", {}, "Small steps, every day."),
+      h("p", {}, "Plan your day, tick things off and see how far you've come."),
+      h("ul", { className: "login-sample", "aria-hidden": "true" }, sample("Morning walk", true), sample("Read 10 pages", true), sample("Plan tomorrow", false))),
+    h("section", { className: "login-main" }, h("form", { className: "login-card", onsubmit: async (e) => {
       e.preventDefault();
+      error.hidden = true;
+      reveal(false);
       button.disabled = true;
-      try { await ok(db.auth.signInWithPassword({ email: email.value.trim(), password: password.value })); flash.hidden = true; }
-      catch (error) { say(`Could not sign in: ${error.message}`, true); }
-      finally { button.disabled = false; }
-    } }, h("label", {}, "Email", email), h("label", {}, "Password", password), button)));
+      button.textContent = "Signing in…";
+      try { await ok(db.auth.signInWithPassword({ email: email.value.trim(), password: password.value })); }
+      catch (problem) {
+        error.textContent = problem.code === "invalid_credentials" ? "That email or password isn't right. Please try again." : `Could not sign in: ${problem.message || "check your connection"}`;
+        error.hidden = false;
+      } finally { button.disabled = false; button.textContent = "Sign in"; }
+    } }, h("h2", {}, "Welcome back"), h("p", { className: "muted" }, "Sign in to see today's list."), error,
+      h("label", { htmlFor: "email" }, "Email"), email,
+      h("label", { htmlFor: "password" }, "Password"), h("div", { className: "password" }, password, eye), button))));
 }
 
 async function todayView(param) {
@@ -286,6 +318,7 @@ async function settingsView() {
 async function render() {
   const id = ++renderId;
   nav.hidden = !signedIn;
+  document.body.classList.toggle("signed-out", !signedIn);
   if (!signedIn) return loginView();
   const [route, param] = (location.hash.slice(1) || "today").split("/");
   const page = { today: todayView, recurring: recurringView, reports: reportsView, settings: settingsView }[route] || todayView;
