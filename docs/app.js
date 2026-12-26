@@ -2,6 +2,7 @@ const config = window.TRACKER_CONFIG;
 const view = document.getElementById("view");
 const nav = document.getElementById("nav");
 const flash = document.getElementById("flash");
+const MAX_REMINDERS = 10;
 const ZONES = { "Asia/Dubai": "UAE", "Asia/Kolkata": "India" };
 let db, settings, signedIn = false, shownToday, renderId = 0, flashTimer;
 
@@ -98,18 +99,41 @@ function loginView() {
       h("label", { htmlFor: "password" }, "Password"), h("div", { className: "password" }, password, eye), button))));
 }
 
+// Active recurring tasks not yet on this day's list, ignoring ones typed in by hand.
+function missingFrom(tasks, recurring) {
+  const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  return recurring.filter((r) => !tasks.some((t) => t.recurring_id === r.id || same(t.title, r.title)));
+}
+const TASK = "id,title,completed,recurring_id";
+const addToDay = (day, recurring) => ok(db.from("daily_tasks").insert(recurring.map((r) => ({ task_date: day, title: r.title, recurring_id: r.id }))).select(TASK));
+async function addToToday(recurring) {
+  try {
+    const day = todayIn(settings.timezone);
+    await ok(db.rpc("ensure_day", { day }));
+    const missing = missingFrom(await ok(db.from("daily_tasks").select(TASK).eq("task_date", day)), [recurring]);
+    if (missing.length) await addToDay(day, missing);
+    say("Saved, and it's on today's list.");
+  } catch { say("Saved, but it couldn't be added to today's list. You can add it from the Today page.", true); }
+}
+
 async function todayView(param) {
   const today = todayIn(settings.timezone);
   const day = validDay(param) ? param : today;
   await ok(db.rpc("ensure_day", { day }));
-  let [tasks, notes] = await Promise.all([
+  let [tasks, notes, recurring] = await Promise.all([
     ok(db.from("daily_tasks").select("id,title,completed,recurring_id").eq("task_date", day).order("id")),
     ok(db.from("daily_notes").select("note").eq("task_date", day)),
+    day < today ? [] : ok(db.from("recurring_tasks").select("id,title").eq("active", true).order("id")),
   ]);
-  const summary = h("div"), list = h("div"), count = h("span", { className: "pill" });
+  const summary = h("div"), list = h("div"), extra = h("div"), count = h("span", { className: "pill" });
   const go = (d) => { location.hash = d === today ? "today" : `today/${d}`; };
 
   function draw() {
+    const missing = missingFrom(tasks, recurring);
+    extra.replaceChildren(...(missing.length ? [h("button", { className: "secondary", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
+      tasks.push(...await addToDay(day, missing));
+      draw();
+    }) }, `Add ${missing.length} missing recurring task${missing.length === 1 ? "" : "s"}`)] : []));
     const done = tasks.filter((t) => t.completed).length;
     const pct = percent(done, tasks.length);
     count.textContent = `${tasks.length} task${tasks.length === 1 ? "" : "s"}`;
@@ -145,7 +169,7 @@ async function todayView(param) {
         h("input", { type: "date", value: day, "aria-label": "Choose date", onchange: (e) => validDay(e.target.value) && go(e.target.value) }),
         h("button", { className: "iconbtn", "aria-label": "Next day", onclick: () => go(shift(day, 1)) }, "›"))),
     summary,
-    h("section", { className: "panel" }, h("div", { className: "panelhead" }, h("h2", {}, day === today ? "Today" : pretty(day)), count), list,
+    h("section", { className: "panel" }, h("div", { className: "panelhead" }, h("h2", {}, day === today ? "Today" : pretty(day)), count), list, extra,
       h("form", { className: "addform", onsubmit: (e) => {
         e.preventDefault();
         const text = title.value.trim();
@@ -171,16 +195,16 @@ async function recurringView() {
   const title = h("input", { placeholder: "e.g. Exercise for 30 minutes", maxLength: 180, required: true, "aria-label": "New recurring task" });
   const add = h("button", { className: "primary" }, "Add recurring task");
   return [
-    head("SET UP YOUR BASELINE", "Recurring tasks", "These are copied into each day that has no tasks yet. Pausing one won't change past days."),
+    head("SET UP YOUR BASELINE", "Recurring tasks", "New tasks go on today's list and every new day after that. Pausing one won't change past days."),
     h("section", { className: "panel" }, h("form", { className: "addform", onsubmit: (e) => {
       e.preventDefault();
       const text = title.value.trim();
-      if (text) busy(add, async () => { await ok(db.from("recurring_tasks").insert({ title: text })); await render(); });
+      if (text) busy(add, async () => { const row = await ok(db.from("recurring_tasks").insert({ title: text }).select("id,title").single()); await addToToday(row); await render(); });
     } }, title, add),
     tasks.length ? h("ul", { className: "tasklist" }, tasks.map((task) => h("li", { className: `taskrow${task.active ? "" : " is-inactive"}` },
       h("span", { className: "tasktitle" }, task.title), h("span", { className: "tag" }, task.active ? "Active" : "Paused"),
       h("button", { className: "secondary", "aria-label": `${task.active ? "Pause" : "Activate"} ${task.title}`, onclick: (e) => busy(e.currentTarget, async () => {
-        await ok(db.from("recurring_tasks").update({ active: !task.active }).eq("id", task.id)); await render();
+        await ok(db.from("recurring_tasks").update({ active: !task.active }).eq("id", task.id)); if (!task.active) await addToToday(task); await render();
       }) }, task.active ? "Pause" : "Activate")))) : h("div", { className: "empty" }, "No recurring tasks yet.")),
   ];
 }
@@ -284,7 +308,7 @@ async function pushPanel() {
     if (subscription) { await saveSubscription(subscription); on = true; }
   } catch (error) { return panel(h("p", { className: "muted" }, `Could not check notifications: ${error.message}`)); }
   const act = (label, className, work) => h("button", { className, onclick: (e) => busy(e.currentTarget, work) }, label);
-  if (!on) return panel(h("p", { className: "muted" }, "Get your morning and night reminders on this device."), act("Turn on notifications", "primary", async () => { await turnOnPush(); await render(); say("Notifications are on."); }));
+  if (!on) return panel(h("p", { className: "muted" }, "Get your daily reminders on this device."), act("Turn on notifications", "primary", async () => { await turnOnPush(); await render(); say("Notifications are on."); }));
   return panel(h("p", { className: "muted" }, "Reminders are on for this device."),
     act("Send a test", "primary", async () => { await ok(db.rpc("send_test_push")); say("Test sent. It should appear within a few seconds."); }),
     act("Turn off", "secondary", async () => { await turnOffPush(); await render(); say("Notifications are off for this device."); }));
@@ -293,20 +317,35 @@ async function pushPanel() {
 async function settingsView() {
   const zone = h("select", {}, Object.entries(ZONES).map(([value, label]) => h("option", { value }, `${label} time`)));
   zone.value = settings.timezone;
-  const morning = h("input", { type: "time", required: true, value: settings.morning_time.slice(0, 5) });
-  const night = h("input", { type: "time", required: true, value: settings.night_time.slice(0, 5) });
+  const times = h("div", { className: "times" });
+  const more = h("button", { className: "secondary", type: "button", onclick: () => { addTime("").focus(); } }, "Add a reminder");
+  function count() {
+    more.hidden = times.children.length >= MAX_REMINDERS;
+    for (const button of times.querySelectorAll("button")) button.hidden = times.children.length === 1;
+  }
+  function addTime(value) {
+    const input = h("input", { type: "time", required: true, value: value.slice(0, 5), "aria-label": "Reminder time" });
+    const row = h("div", {}, input, h("button", { className: "remove", type: "button", "aria-label": "Remove reminder", onclick: () => { row.remove(); count(); } }, "×"));
+    times.append(row);
+    count();
+    return input;
+  }
+  settings.reminder_times.forEach(addTime);
   const save = h("button", { className: "primary" }, "Save settings");
   return [head("MAKE IT YOURS", "Settings", "Choose where you are now. Your days and reminder times follow this."),
     h("section", { className: "panel" }, h("form", { className: "stack", onsubmit: (e) => {
       e.preventDefault();
       busy(save, async () => {
-        const next = { timezone: zone.value, morning_time: morning.value, night_time: night.value };
+        const chosen = [...new Set([...times.querySelectorAll("input")].map((input) => input.value))].sort();
+        const next = { timezone: zone.value, reminder_times: chosen };
         const rows = await ok(db.from("settings").update(next).eq("user_id", settings.user_id).select());
         if (!rows.length) throw new Error("settings were not found");
         settings = rows[0];
+        times.replaceChildren();
+        settings.reminder_times.forEach(addTime);
         say("Settings saved.");
       });
-    } }, h("label", {}, "Time zone", zone), h("label", {}, "Morning reminder", morning), h("label", {}, "Night reminder", night), save)),
+    } }, h("label", {}, "Time zone", zone), h("div", {}, h("p", { className: "field" }, `Reminder times (up to ${MAX_REMINDERS} a day)`), times, more), h("p", { className: "muted" }, "Each time goes off once a day, within about 5 minutes."), save)),
     await pushPanel(),
     h("section", { className: "panel" }, h("button", { className: "secondary", onclick: async () => {
       try { await turnOffPush(); } catch { /* still sign out */ }

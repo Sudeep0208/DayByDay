@@ -29,3 +29,6 @@ input,textarea,select{font-size:16px}select{font-family:inherit;border:1px solid
 .login-card .primary{margin-top:26px;min-height:50px;font-size:16px;border-radius:12px}.login-card .flash{margin:18px 0 0;padding:11px 13px;font-size:14px}
 .password{position:relative}.password input{padding-right:54px}.eye{position:absolute;right:2px;top:3px;width:46px;height:44px;display:grid;place-items:center;border:0;background:transparent;color:#5b625a;font-size:22px;border-radius:9px}
 @media(max-width:760px){.login{grid-template-columns:1fr;grid-template-rows:auto 1fr}.login-hero{padding:calc(26px + env(safe-area-inset-top)) 24px 30px;border-radius:0 0 26px 26px}.login-brand{margin-bottom:26px}.login-hero p{font-size:15px}.login-sample{display:none}.login-main{place-items:start center;padding:32px 24px calc(32px + env(safe-area-inset-bottom))}}
+
+/* Reminder times */
+.field{font-size:13px;color:#5b625a;margin:0 0 6px}.times{display:grid;gap:8px;margin-bottom:10px}.times div{display:flex;gap:6px}.times input{flex:1;min-width:0}

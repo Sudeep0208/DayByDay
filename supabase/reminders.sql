@@ -26,15 +26,25 @@ create policy owner_only on public.push_subscriptions for all to authenticated
 revoke all on public.push_subscriptions from anon, authenticated;
 grant select, insert, update, delete on public.push_subscriptions to authenticated;
 
--- Remembers what was sent, so each reminder goes out at most once a day.
-create table if not exists private.reminder_log (
+-- Up to 10 reminder times a day. The first run copies the old morning and night times.
+do $$ begin
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'settings' and column_name = 'reminder_times') then
+    alter table public.settings add column reminder_times time[] not null default array['11:00', '23:00']::time[]
+      check (cardinality(reminder_times) between 1 and 10 and array_position(reminder_times, null) is null);
+    update public.settings set reminder_times = array[morning_time, night_time];
+  end if;
+end $$;
+
+-- Remembers what was sent, so each reminder time goes out at most once a day.
+create table if not exists private.sent_reminders (
   user_id uuid not null references auth.users(id) on delete cascade,
   local_date date not null,
-  kind text not null check (kind in ('morning', 'night')),
+  at time not null,
   sent_at timestamptz not null default now(),
-  primary key (user_id, local_date, kind)
+  primary key (user_id, local_date, at)
 );
-alter table private.reminder_log enable row level security;
+alter table private.sent_reminders enable row level security;
 
 create or replace function private.push_to_user(to_user uuid, title text, message text) returns integer
 language plpgsql security definer set search_path = '' as $$
@@ -71,28 +81,28 @@ begin
   delete from public.push_subscriptions p using net._http_response h
     where h.id = p.last_request_id and h.status_code = 410;
   for r in
-    select s.user_id, k.kind, d.day
+    select distinct s.user_id, k.at, d.day
     from public.settings s
-    cross join lateral (values ('morning', s.morning_time), ('night', s.night_time)) k(kind, at)
+    cross join lateral unnest(s.reminder_times) k(at)
     -- Yesterday is included so a reminder set just before midnight is not lost.
     cross join lateral (values ((at_time at time zone s.timezone)::date),
                                ((at_time at time zone s.timezone)::date - 1)) d(day)
     where at_time >= ((d.day + k.at) at time zone s.timezone)
       and at_time <  ((d.day + k.at) at time zone s.timezone) + interval '1 hour'
       and exists (select 1 from public.push_subscriptions p where p.user_id = s.user_id)
-      and not exists (select 1 from private.reminder_log l
-                      where l.user_id = s.user_id and l.local_date = d.day and l.kind = k.kind)
+      and not exists (select 1 from private.sent_reminders l
+                      where l.user_id = s.user_id and l.local_date = d.day and l.at = k.at)
   loop
-    insert into private.reminder_log (user_id, local_date, kind, sent_at)
-      values (r.user_id, r.day, r.kind, at_time) on conflict do nothing;
+    insert into private.sent_reminders (user_id, local_date, at, sent_at)
+      values (r.user_id, r.day, r.at, at_time) on conflict do nothing;
     if found then
       select count(*), count(*) filter (where completed) into total, done
         from public.daily_tasks where user_id = r.user_id and task_date = r.day;
       -- Only counts are shown, so task names never appear on the lock screen.
       perform private.push_to_user(r.user_id,
-        case r.kind when 'morning' then 'Plan your day' else 'Finish your checklist' end,
+        case when r.at < '12:00' then 'Plan your day' else 'Your checklist' end,
         case
-          when r.kind = 'morning' then 'Good morning! Add or check your tasks for today.'
+          when r.at < '12:00' then 'Good morning! Add or check your tasks for today.'
           when total = 0 then 'Your checklist is empty today. Take a minute to fill it in.'
           when done = total then 'Well done! All ' || total || ' tasks are complete.'
           else done || ' of ' || total || ' tasks done today.'

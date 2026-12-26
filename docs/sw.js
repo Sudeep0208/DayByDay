@@ -4,7 +4,7 @@ self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim(
 self.addEventListener("push", (event) => {
   let data = {};
   try { data = event.data.json(); } catch { /* fall back to the default text */ }
-  event.waitUntil(self.registration.showNotification(data.title || "Day by Day", { body: data.body || "Check your list for today.", icon: "icon-192.png", tag: "daybyday", renotify: true }));
+  event.waitUntil(self.registration.showNotification(data.title || "Day by Day", { body: data.body || "Check your list for today.", icon: "icon-192.png" }));
 });
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
