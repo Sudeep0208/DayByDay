@@ -1,0 +1,6 @@
+{% extends 'base.html' %}{% block title %}Recurring tasks · Day by Day{% endblock %}{% block content %}
+<section class="pagehead"><div><p class="eyebrow">SET UP YOUR BASELINE</p><h1>Recurring tasks</h1><p class="muted">Active tasks are added to a date when that day's checklist is first created. Turning one off won't change past checklists.</p></div></section>
+<section class="panel"><form class="addform" method="post"><input name="title" maxlength="180" placeholder="e.g. Exercise for 30 minutes" required><button class="primary">Add recurring task</button></form>
+{% if tasks %}<ul class="tasklist">{% for task in tasks %}<li class="taskrow {% if not task.active %}is-inactive{% endif %}"><span class="tasktitle">{{ task.title }}</span><span class="tag">{{ 'Active' if task.active else 'Paused' }}</span><form method="post" action="{{ url_for('toggle_recurring', task_id=task.id) }}"><button class="secondary">{{ 'Pause' if task.active else 'Activate' }}</button></form></li>{% endfor %}</ul>{% else %}<div class="empty">No recurring tasks yet. Add your usual daily tasks above.</div>{% endif %}</section>
+<div class="hint">Tip: add the tasks you expect to do most days here. Use the Daily page for tasks that only apply to one particular date.</div>
+{% endblock %}

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f7f4">
+  <title>{% block title %}Progress Tracker{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="{{ url_for('index') }}">Day by Day</a><nav><a href="{{ url_for('index') }}">Today</a><a href="{{ url_for('recurring') }}">Recurring tasks</a><a href="{{ url_for('reports') }}">Reports</a></nav></header>
+  <main class="container">
+    {% with messages = get_flashed_messages() %}{% if messages %}<div class="flash">{% for message in messages %}<p>{{ message }}</p>{% endfor %}</div>{% endif %}{% endwith %}
+    {% block content %}{% endblock %}
+    <footer>Local personal tracker · Your records are stored in <code>tracker.db</code> on this Mac.</footer>
+  </main>
+</body></html>
